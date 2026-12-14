@@ -2,7 +2,6 @@ package com.example.myapplication;
 
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.net.Uri;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -15,18 +14,9 @@ import android.widget.RatingBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.activity.EdgeToEdge;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
-import androidx.core.content.FileProvider;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 import androidx.lifecycle.ViewModelProvider;
 
-import java.io.File;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Locale;
 
@@ -51,40 +41,11 @@ public class GamesListActivity extends BaseActivity {
     private AlertDialog editorDialog;
     private ImageView ivGame;
     private Bitmap selectedBitmap;
-    private Uri cameraUri;
-
-    private final ActivityResultLauncher<Uri> cameraLauncher =
-            registerForActivityResult(new ActivityResultContracts.TakePicture(), success -> {
-                if (success && cameraUri != null) {
-                    try {
-                        setImage(ImageUtils.loadScaledBitmap(GamesListActivity.this, cameraUri));
-                    } catch (IOException | NullPointerException e) {
-                        Toast.makeText(GamesListActivity.this, "Could not load image", Toast.LENGTH_SHORT).show();
-                    }
-                }
-            });
-
-    private final ActivityResultLauncher<String> galleryLauncher =
-            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
-                if (uri != null) {
-                    try {
-                        setImage(ImageUtils.loadScaledBitmap(GamesListActivity.this, uri));
-                    } catch (IOException | NullPointerException e) {
-                        Toast.makeText(GamesListActivity.this, "Could not load image", Toast.LENGTH_SHORT).show();
-                    }
-                }
-            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        EdgeToEdge.enable(this);
-        setContentView(R.layout.activity_games_list);
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
-            Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
-            return insets;
-        });
+        setScreen(R.layout.activity_games_list);
 
         viewModel = new ViewModelProvider(this).get(GamesListViewModel.class);
         if (!viewModel.init(getIntent().getStringExtra(EXTRA_USER_UID))) {
@@ -124,7 +85,7 @@ public class GamesListActivity extends BaseActivity {
             if (user == null) {
                 return;
             }
-            Bitmap bitmap = ImageUtils.base64ToBitmap(user.getImageBase64());
+            Bitmap bitmap = base64ToBitmap(user.getImageBase64());
             if (bitmap != null) {
                 ivProfile.setImageBitmap(bitmap);
             }
@@ -336,7 +297,7 @@ public class GamesListActivity extends BaseActivity {
             tvItemName.setText(game.getName());
             tvItemPriority.setText("Priority: " + game.getPriority());
             tvItemHours.setText("Hours to finish: " + game.getHours());
-            Bitmap bitmap = ImageUtils.base64ToBitmap(game.getImageBase64());
+            Bitmap bitmap = base64ToBitmap(game.getImageBase64());
             if (bitmap != null) {
                 ivItem.setImageBitmap(bitmap);
             } else {
@@ -371,24 +332,19 @@ public class GamesListActivity extends BaseActivity {
         ivGame.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                new AlertDialog.Builder(GamesListActivity.this)
-                        .setTitle("Add a picture")
-                        .setItems(new String[]{"Camera", "Gallery"}, (dialog, which) -> {
-                            if (which == 0) {
-                                cameraUri = createCameraUri();
-                                cameraLauncher.launch(cameraUri);
-                            } else {
-                                galleryLauncher.launch("image/*");
-                            }
-                        })
-                        .show();
+                pickImage(480, "photo_", bitmap -> {
+                    selectedBitmap = bitmap;
+                    if (ivGame != null) {
+                        ivGame.setImageBitmap(bitmap);
+                    }
+                });
             }
         });
 
         btnAdd.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String image = selectedBitmap == null ? "" : ImageUtils.bitmapToBase64(selectedBitmap);
+                String image = selectedBitmap == null ? "" : bitmapToBase64(selectedBitmap);
                 viewModel.addGame(
                         etName.getText().toString().trim(),
                         etPriority.getText().toString().trim(),
@@ -400,7 +356,7 @@ public class GamesListActivity extends BaseActivity {
         btnUpdate.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String image = selectedBitmap == null ? null : ImageUtils.bitmapToBase64(selectedBitmap);
+                String image = selectedBitmap == null ? null : bitmapToBase64(selectedBitmap);
                 viewModel.updateGame(
                         etName.getText().toString().trim(),
                         etPriority.getText().toString().trim(),
@@ -424,19 +380,5 @@ public class GamesListActivity extends BaseActivity {
         });
 
         editorDialog.show();
-    }
-
-    private void setImage(Bitmap bitmap) {
-        selectedBitmap = ImageUtils.scaleDown(bitmap, 480);
-        if (ivGame != null) {
-            ivGame.setImageBitmap(selectedBitmap);
-        }
-    }
-
-    private Uri createCameraUri() {
-        File dir = new File(getCacheDir(), "images");
-        dir.mkdirs();
-        File file = new File(dir, "photo_" + System.currentTimeMillis() + ".jpg");
-        return FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
     }
 }

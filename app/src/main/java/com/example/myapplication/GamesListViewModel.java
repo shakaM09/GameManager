@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel;
 
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.firestore.ListenerRegistration;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -20,10 +21,8 @@ public class GamesListViewModel extends ViewModel {
     public static final int FILTER_P2 = 4;
     public static final int FILTER_P3 = 5;
 
-    private final UserDAO userDAO = new UserDAO();
-    private final UserDAO viewerDAO = new UserDAO();
-    private final RatingDAO ratingDAO = new RatingDAO();
-    private final GeminiClient geminiClient = new GeminiClient();
+    private final FirestoreDAO dao = new FirestoreDAO();
+    private final ApiClient apiClient = new ApiClient();
     private final MutableLiveData<Users> owner = new MutableLiveData<>();
     private final MutableLiveData<Users> viewer = new MutableLiveData<>();
     private final MutableLiveData<ArrayList<Games>> games = new MutableLiveData<>(new ArrayList<>());
@@ -36,7 +35,8 @@ public class GamesListViewModel extends ViewModel {
     private final MutableLiveData<Event<ArrayList<Users>>> searchResults = new MutableLiveData<>();
     private final MutableLiveData<Event<Boolean>> editorDone = new MutableLiveData<>();
 
-    private FirestoreDAO gamesDAO;
+    private ListenerRegistration viewerRegistration;
+    private ListenerRegistration gamesRegistration;
     private String ownerUid;
     private String viewerUid;
     private boolean ownList;
@@ -56,12 +56,15 @@ public class GamesListViewModel extends ViewModel {
         viewerUid = firebaseUser.getUid();
         ownerUid = requestedOwnerUid == null ? viewerUid : requestedOwnerUid;
         ownList = ownerUid.equals(viewerUid);
-        gamesDAO = new FirestoreDAO(ownerUid);
         if (!ownList) {
-            userDAO.readUser(ownerUid, new IUserCallback() {
+            dao.readUser(ownerUid, new IApiCallback<Users>() {
                 @Override
-                public void onUserReceived(Users user) {
+                public void onSuccess(Users user) {
                     owner.setValue(user);
+                }
+
+                @Override
+                public void onFailure(String errorMessage) {
                 }
             });
         }
@@ -118,21 +121,26 @@ public class GamesListViewModel extends ViewModel {
     }
 
     public void startListening() {
-        if (gamesDAO == null) {
+        if (!initialized) {
             return;
         }
-        viewerDAO.listenToUser(viewerUid, new IUserCallback() {
+        stopListening();
+        viewerRegistration = dao.listenToUser(viewerUid, new IApiCallback<Users>() {
             @Override
-            public void onUserReceived(Users user) {
+            public void onSuccess(Users user) {
                 viewer.setValue(user);
                 if (ownList) {
                     owner.setValue(user);
                 }
             }
-        });
-        gamesDAO.listenToAllDocumentsChange(new IFirestoreCallback() {
+
             @Override
-            public void onDataReceived(ArrayList<Games> loaded) {
+            public void onFailure(String errorMessage) {
+            }
+        });
+        gamesRegistration = dao.listenToGames(ownerUid, new IApiCallback<ArrayList<Games>>() {
+            @Override
+            public void onSuccess(ArrayList<Games> loaded) {
                 allGames = loaded;
                 double sum = 0;
                 for (Games game : loaded) {
@@ -141,13 +149,21 @@ public class GamesListViewModel extends ViewModel {
                 totalHours.setValue(sum);
                 loadCurrentFilter();
             }
+
+            @Override
+            public void onFailure(String errorMessage) {
+            }
         });
     }
 
     public void stopListening() {
-        viewerDAO.stopListening();
-        if (gamesDAO != null) {
-            gamesDAO.stopListening();
+        if (viewerRegistration != null) {
+            viewerRegistration.remove();
+            viewerRegistration = null;
+        }
+        if (gamesRegistration != null) {
+            gamesRegistration.remove();
+            gamesRegistration = null;
         }
     }
 
@@ -157,9 +173,9 @@ public class GamesListViewModel extends ViewModel {
     }
 
     private void loadCurrentFilter() {
-        IFirestoreCallback callback = new IFirestoreCallback() {
+        IApiCallback<ArrayList<Games>> callback = new IApiCallback<ArrayList<Games>>() {
             @Override
-            public void onDataReceived(ArrayList<Games> loaded) {
+            public void onSuccess(ArrayList<Games> loaded) {
                 Collections.sort(loaded, (a, b) -> {
                     if (a.getPriority() != b.getPriority()) {
                         return Integer.compare(a.getPriority(), b.getPriority());
@@ -168,38 +184,42 @@ public class GamesListViewModel extends ViewModel {
                 });
                 games.setValue(loaded);
             }
+
+            @Override
+            public void onFailure(String errorMessage) {
+            }
         };
         switch (currentFilter) {
             case FILTER_MORE:
-                gamesDAO.readHoursMoreThan(10, callback);
+                dao.readHoursMoreThan(ownerUid, 10, callback);
                 break;
             case FILTER_LESS:
-                gamesDAO.readHoursLessThan(10, callback);
+                dao.readHoursLessThan(ownerUid, 10, callback);
                 break;
             case FILTER_P1:
-                gamesDAO.readByPriority(1, callback);
+                dao.readByPriority(ownerUid, 1, callback);
                 break;
             case FILTER_P2:
-                gamesDAO.readByPriority(2, callback);
+                dao.readByPriority(ownerUid, 2, callback);
                 break;
             case FILTER_P3:
-                gamesDAO.readByPriority(3, callback);
+                dao.readByPriority(ownerUid, 3, callback);
                 break;
             default:
-                gamesDAO.readAllDocuments(callback);
+                dao.readAllGames(ownerUid, callback);
                 break;
         }
     }
 
     public void loadRatings() {
-        ratingDAO.readRatings(ownerUid, viewerUid, new IRatingCallback() {
+        dao.readRatings(ownerUid, viewerUid, new IApiCallback<RatingSummary>() {
             @Override
-            public void onRatingsReceived(RatingSummary summary) {
+            public void onSuccess(RatingSummary summary) {
                 rating.setValue(summary);
             }
 
             @Override
-            public void onOperationComplete(boolean success, String messageText) {
+            public void onFailure(String messageText) {
                 message.setValue(new Event<>(messageText));
             }
         });
@@ -209,13 +229,16 @@ public class GamesListViewModel extends ViewModel {
         if (ownList || stars < 1 || stars > 5) {
             return;
         }
-        ratingDAO.setRating(ownerUid, viewerUid, stars, new IRatingCallback() {
+        dao.setRating(ownerUid, viewerUid, stars, new IApiCallback<String>() {
             @Override
-            public void onOperationComplete(boolean success, String messageText) {
+            public void onSuccess(String messageText) {
                 message.setValue(new Event<>(messageText));
-                if (success) {
-                    loadRatings();
-                }
+                loadRatings();
+            }
+
+            @Override
+            public void onFailure(String messageText) {
+                message.setValue(new Event<>(messageText));
             }
         });
     }
@@ -239,7 +262,7 @@ public class GamesListViewModel extends ViewModel {
                     .append("\n");
         }
         aiLoading.setValue(true);
-        geminiClient.ask(prompt.toString(), new IApiCallback<String>() {
+        apiClient.askGemini(prompt.toString(), new IApiCallback<String>() {
             @Override
             public void onSuccess(String result) {
                 aiLoading.postValue(false);
@@ -265,9 +288,9 @@ public class GamesListViewModel extends ViewModel {
             return;
         }
         searching.setValue(true);
-        userDAO.searchByUsername(prefix, new IUserCallback() {
+        dao.searchByUsername(prefix, new IApiCallback<ArrayList<Users>>() {
             @Override
-            public void onUsersReceived(ArrayList<Users> users) {
+            public void onSuccess(ArrayList<Users> users) {
                 searching.setValue(false);
                 ArrayList<Users> others = new ArrayList<>();
                 for (Users user : users) {
@@ -283,7 +306,7 @@ public class GamesListViewModel extends ViewModel {
             }
 
             @Override
-            public void onOperationComplete(boolean success, String messageText) {
+            public void onFailure(String messageText) {
                 searching.setValue(false);
                 message.setValue(new Event<>(messageText));
             }
@@ -307,7 +330,7 @@ public class GamesListViewModel extends ViewModel {
         if (priority == null || hours == null) {
             return;
         }
-        gamesDAO.createDocument(new Games(name, priority, hours, imageBase64 == null ? "" : imageBase64), editorCallback());
+        dao.createGame(ownerUid, new Games(name, priority, hours, imageBase64 == null ? "" : imageBase64), editorCallback());
     }
 
     public void updateGame(String name, String priorityText, String hoursText, String imageBase64) {
@@ -336,7 +359,7 @@ public class GamesListViewModel extends ViewModel {
             message.setValue(new Event<>("Nothing to update"));
             return;
         }
-        gamesDAO.updateDocument(name, priority, hours, imageBase64, editorCallback());
+        dao.updateGame(ownerUid, name, priority, hours, imageBase64, editorCallback());
     }
 
     public void deleteGame(String name) {
@@ -347,7 +370,7 @@ public class GamesListViewModel extends ViewModel {
             message.setValue(new Event<>("Enter the game name"));
             return;
         }
-        gamesDAO.deleteDocument(name, editorCallback());
+        dao.deleteGame(ownerUid, name, editorCallback());
     }
 
     private Integer parsePriority(String text) {
@@ -378,14 +401,17 @@ public class GamesListViewModel extends ViewModel {
         }
     }
 
-    private IFirestoreCallback editorCallback() {
-        return new IFirestoreCallback() {
+    private IApiCallback<String> editorCallback() {
+        return new IApiCallback<String>() {
             @Override
-            public void onOperationComplete(boolean success, String messageText) {
+            public void onSuccess(String messageText) {
                 message.setValue(new Event<>(messageText));
-                if (success) {
-                    editorDone.setValue(new Event<>(true));
-                }
+                editorDone.setValue(new Event<>(true));
+            }
+
+            @Override
+            public void onFailure(String messageText) {
+                message.setValue(new Event<>(messageText));
             }
         };
     }

@@ -8,10 +8,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Toast;
 
-import androidx.activity.EdgeToEdge;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 
 import com.google.firebase.FirebaseNetworkException;
 import com.google.firebase.auth.FirebaseAuth;
@@ -23,20 +19,14 @@ import com.google.firebase.auth.FirebaseAuthWeakPasswordException;
 public class AuthActivity extends BaseActivity {
 
     private final FirebaseAuth auth = FirebaseAuth.getInstance();
-    private final UserDAO userDAO = new UserDAO();
+    private final FirestoreDAO dao = new FirestoreDAO();
     private EditText etEmail, etPassword;
     private Button btnSignIn, btnSignUp;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        EdgeToEdge.enable(this);
-        setContentView(R.layout.activity_auth);
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
-            Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
-            return insets;
-        });
+        setScreen(R.layout.activity_auth);
 
         etEmail = findViewById(R.id.etEmail);
         etPassword = findViewById(R.id.etPassword);
@@ -101,9 +91,9 @@ public class AuthActivity extends BaseActivity {
 
     // Intermediate step after sign in: checks if the profile is complete
     private void routeSignedInUser() {
-        userDAO.readUser(auth.getCurrentUser().getUid(), new IUserCallback() {
+        dao.readUser(auth.getCurrentUser().getUid(), new IApiCallback<Users>() {
             @Override
-            public void onUserReceived(Users user) {
+            public void onSuccess(Users user) {
                 boolean complete = user != null && user.getUsername() != null && !user.getUsername().isEmpty();
                 Class<?> target = complete ? GamesListActivity.class : ProfileSetupActivity.class;
                 startActivity(new Intent(AuthActivity.this, target));
@@ -111,7 +101,7 @@ public class AuthActivity extends BaseActivity {
             }
 
             @Override
-            public void onOperationComplete(boolean success, String message) {
+            public void onFailure(String message) {
                 setButtonsEnabled(true);
                 Toast.makeText(AuthActivity.this, message, Toast.LENGTH_LONG).show();
             }

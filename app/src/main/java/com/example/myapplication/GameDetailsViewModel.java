@@ -6,7 +6,7 @@ import androidx.lifecycle.ViewModel;
 
 public class GameDetailsViewModel extends ViewModel {
 
-    private final RawgClient rawgClient = new RawgClient();
+    private final ApiClient apiClient = new ApiClient();
     private final MutableLiveData<GameInfo> info = new MutableLiveData<>();
     private final MutableLiveData<Boolean> loading = new MutableLiveData<>(false);
     private final MutableLiveData<String> error = new MutableLiveData<>();
@@ -30,10 +30,9 @@ public class GameDetailsViewModel extends ViewModel {
         }
         started = true;
         loading.setValue(true);
-        rawgClient.searchGame(gameName, new IApiCallback<RawgSearchResponse>() {
+        apiClient.searchGame(gameName, new IApiCallback<Integer>() {
             @Override
-            public void onSuccess(RawgSearchResponse result) {
-                int id = result.getFirstId();
+            public void onSuccess(Integer id) {
                 if (id < 0) {
                     fail("No information found for this game");
                     return;
@@ -49,11 +48,9 @@ public class GameDetailsViewModel extends ViewModel {
     }
 
     private void loadDetails(int id) {
-        rawgClient.getGame(id, new IApiCallback<RawgGameResponse>() {
+        apiClient.getGame(id, new IApiCallback<GameInfo>() {
             @Override
-            public void onSuccess(RawgGameResponse result) {
-                GameInfo gameInfo = new GameInfo(result.getName(), result.getDescription(),
-                        result.getPlatformsText(), result.getImageUrl());
+            public void onSuccess(GameInfo gameInfo) {
                 info.postValue(gameInfo);
                 loadTrailer(id, gameInfo);
             }
@@ -66,10 +63,10 @@ public class GameDetailsViewModel extends ViewModel {
     }
 
     private void loadTrailer(int id, GameInfo gameInfo) {
-        rawgClient.getTrailers(id, new IApiCallback<RawgMoviesResponse>() {
+        apiClient.getTrailerUrl(id, new IApiCallback<String>() {
             @Override
-            public void onSuccess(RawgMoviesResponse result) {
-                gameInfo.setTrailerUrl(result.getFirstTrailerUrl());
+            public void onSuccess(String trailerUrl) {
+                gameInfo.setTrailerUrl(trailerUrl);
                 info.postValue(gameInfo);
                 loading.postValue(false);
             }
